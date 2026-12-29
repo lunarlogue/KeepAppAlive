@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -37,7 +36,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import app.keepalive.studio.clone.CloneManager
 import app.keepalive.studio.service.GuardRuntimeState
 import app.keepalive.studio.service.KeepAliveService
 import kotlinx.coroutines.delay
@@ -76,16 +74,29 @@ class MainActivity : ComponentActivity() {
                     KeepAliveAppScreen(
                         resumeTick = resumeTick,
                         installedApps = remember { loadInstalledApps() },
-                        cloneManager = remember { CloneManager(this) },
                         onStartGuard = { entry, wakeMode, wifiMode, autoRelaunch ->
                             startGuard(entry, wakeMode, wifiMode, autoRelaunch)
                         },
                         onStopGuard = { stopGuard() },
                         onOpenApp = { pkg -> launchPackage(pkg) },
                         onRequestBatteryExemption = { requestBatteryExemption() },
-                        onOpenUsageAccess = { openUsageAccessSettings() },
-                        onOpenOverlaySettings = { openOverlaySettings() },
-                        onOpenAppDetails = { openAppInfoSettings() },
+                        onOpenUsageAccess = { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
+                        onOpenOverlaySettings = {
+                            startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:$packageName")
+                                )
+                            )
+                        },
+                        onOpenAppDetails = {
+                            startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:$packageName")
+                                )
+                            )
+                        },
                         checkBatteryExempt = { isIgnoringBatteryOptimizations() },
                         checkUsageAccess = { KeepAliveService.hasUsageStatsPermission(this) },
                         checkOverlay = { Settings.canDrawOverlays(this) },
@@ -107,8 +118,7 @@ class MainActivity : ComponentActivity() {
         val launchIntent = Intent(Intent.ACTION_MAIN, null).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
-        val resolved = pm.queryIntentActivities(launchIntent, 0)
-        val discovered = resolved
+        val discovered = pm.queryIntentActivities(launchIntent, 0)
             .mapNotNull { info ->
                 val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
                 if (pkg == packageName) return@mapNotNull null
@@ -125,7 +135,6 @@ class MainActivity : ComponentActivity() {
             }
             .distinctBy { it.packageName }
 
-        // Ensure configured favorites (e.g. Roblox) stay visible even if package not installed yet
         val existingPkgs = discovered.map { it.packageName }.toSet()
         val missingFavorites = KeepAliveService.configuredProfiles
             .filter { it.packageName !in existingPkgs }
@@ -214,35 +223,12 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-
-    private fun openUsageAccessSettings() {
-        startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-    }
-
-    private fun openOverlaySettings() {
-        startActivity(
-            Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")
-            )
-        )
-    }
-
-    private fun openAppInfoSettings() {
-        startActivity(
-            Intent(
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.parse("package:$packageName")
-            )
-        )
-    }
 }
 
 @Composable
 private fun KeepAliveAppScreen(
     resumeTick: Int,
     installedApps: List<InstalledAppEntry>,
-    cloneManager: CloneManager,
     onStartGuard: (InstalledAppEntry, String, String, Boolean) -> Unit,
     onStopGuard: () -> Unit,
     onOpenApp: (String) -> Unit,
@@ -259,7 +245,6 @@ private fun KeepAliveAppScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var favoritesOnly by remember { mutableStateOf(false) }
-
     var wakeMode by remember { mutableStateOf("partial") }
     var wifiMode by remember { mutableStateOf("high_perf") }
     var autoRelaunch by remember { mutableStateOf(false) }
@@ -271,9 +256,7 @@ private fun KeepAliveAppScreen(
 
     val notifLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        notifGranted = granted
-    }
+    ) { granted -> notifGranted = granted }
 
     Scaffold(
         bottomBar = {
@@ -287,12 +270,6 @@ private fun KeepAliveAppScreen(
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.Share, contentDescription = null) },
-                    label = { Text("Cloner") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                     label = { Text("Setup") }
                 )
@@ -328,11 +305,7 @@ private fun KeepAliveAppScreen(
                     onStop = onStopGuard,
                     onOpenApp = onOpenApp
                 )
-                1 -> ClonerTabContent(
-                    cloneManager = cloneManager,
-                    apps = installedApps
-                )
-                2 -> SetupTabContent(
+                1 -> SetupTabContent(
                     notifGranted = notifGranted,
                     batteryExempt = batteryExempt,
                     usageGranted = usageGranted,
@@ -400,7 +373,7 @@ private fun AppsTabContent(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Keep games and tools like Roblox alive using foreground services and wake locks.",
+                text = "Keep selected apps alive in the background with foreground services and wake locks.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -408,6 +381,7 @@ private fun AppsTabContent(
 
         if (guardState.isRunning && guardState.activePackage != null) {
             item {
+                val activePkg = guardState.activePackage!!
                 Card(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -426,7 +400,7 @@ private fun AppsTabContent(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Guarding ${guardState.activeLabel ?: guardState.activePackage}",
+                                    text = "Guarding ${guardState.activeLabel ?: activePkg}",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -441,12 +415,9 @@ private fun AppsTabContent(
                                 Icon(Icons.Default.Close, contentDescription = "Stop Guard")
                             }
                         }
-                        Text(
-                            text = guardState.lastStatus,
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        Text(text = guardState.lastStatus, style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { onOpenApp(guardState.activePackage!!) }) {
+                            Button(onClick = { onOpenApp(activePkg) }) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Open App")
@@ -466,7 +437,7 @@ private fun AppsTabContent(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Guard profile for next launch", style = MaterialTheme.typography.labelLarge)
+                    Text("Guard profile", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = wakeMode == "partial",
@@ -492,7 +463,7 @@ private fun AppsTabContent(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Wi-Fi low-latency lock", style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                "Prevents Wi-Fi radio sleep during idle",
+                                "Prevents Wi-Fi sleep during background idle",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -510,7 +481,7 @@ private fun AppsTabContent(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Watchdog auto-relaunch", style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                "Needs Usage Access + Overlay permissions",
+                                "Needs Usage Access and Overlay permissions",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -548,10 +519,7 @@ private fun AppsTabContent(
 
         items(filtered, key = { it.packageName }) { app ->
             val isGuarded = guardState.isRunning && guardState.activePackage == app.packageName
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -604,138 +572,6 @@ private fun AppsTabContent(
 }
 
 @Composable
-private fun ClonerTabContent(
-    cloneManager: CloneManager,
-    apps: List<InstalledAppEntry>
-) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val hasSecondary = remember { cloneManager.hasSecondaryProfile() }
-    val profileCount = remember { cloneManager.listProfileCount() }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Text(
-                text = "App Cloner",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "Detected Android user profiles: $profileCount. For Roblox, use Work Profile or Shizuku multi-user to keep APK signatures intact.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        if (!hasSecondary) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer
-                    ),
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text("No secondary Work Profile detected", fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Create a Work Profile (via Shelter/Island) or enable Wireless Debugging for Shizuku multi-user, then copy the install command below.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        OutlinedButton(onClick = { cloneManager.openDeveloperSettings() }) {
-                            Text("Open Developer Options")
-                        }
-                    }
-                }
-            }
-        }
-
-        if (cloneManager.configuredClones.isNotEmpty()) {
-            item {
-                Text("Configured Clone Profiles", style = MaterialTheme.typography.titleMedium)
-            }
-            items(cloneManager.configuredClones) { clone ->
-                Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(clone.label, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "${clone.cloneId} · ${clone.method}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = {
-                                val launched = cloneManager.launchInSecondaryProfile(clone.sourcePackage)
-                                if (!launched) {
-                                    Toast.makeText(
-                                        context,
-                                        "No secondary profile found with ${clone.sourcePackage}",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            }) {
-                                Text("Launch Clone")
-                            }
-                            OutlinedButton(onClick = {
-                                val cmd = cloneManager.buildShizukuInstallCommand(clone.sourcePackage)
-                                cloneManager.copyToClipboard("Shizuku Clone Command", cmd)
-                                Toast.makeText(context, "Copied: $cmd", Toast.LENGTH_SHORT).show()
-                            }) {
-                                Text("Copy ADB Cmd")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Spacer(Modifier.height(4.dp))
-            Text("Quick Clone Commands", style = MaterialTheme.typography.titleMedium)
-        }
-
-        items(apps.take(20), key = { "clone-" + it.packageName }) { app ->
-            Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(app.label, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            app.packageName,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    TextButton(onClick = {
-                        val cmd = cloneManager.buildShizukuInstallCommand(app.packageName)
-                        cloneManager.copyToClipboard("Clone Command", cmd)
-                        Toast.makeText(context, "Copied: $cmd", Toast.LENGTH_SHORT).show()
-                    }) {
-                        Text("Copy Cmd")
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun SetupTabContent(
     notifGranted: Boolean,
     batteryExempt: Boolean,
@@ -759,7 +595,7 @@ private fun SetupTabContent(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Grant these Android settings so foreground wake locks and watchdog relaunch work reliably.",
+                text = "Grant these permissions so foreground wake locks and watchdog checks stay active.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -768,7 +604,7 @@ private fun SetupTabContent(
         item {
             PermissionActionCard(
                 title = "Post Notifications",
-                subtitle = "Required on Android 13+ to show the active keep-alive notification.",
+                subtitle = "Required on Android 13+ to show the ongoing keep-alive notification.",
                 granted = notifGranted,
                 buttonLabel = "Allow",
                 onClick = onRequestNotifications
@@ -777,7 +613,7 @@ private fun SetupTabContent(
         item {
             PermissionActionCard(
                 title = "Ignore Battery Optimizations",
-                subtitle = "Prevents Doze standby from pausing KeepAlive wake locks.",
+                subtitle = "Exempts KeepAlive from Doze standby windows.",
                 granted = batteryExempt,
                 buttonLabel = "Exempt",
                 onClick = onRequestBattery
@@ -786,7 +622,7 @@ private fun SetupTabContent(
         item {
             PermissionActionCard(
                 title = "Usage Access",
-                subtitle = "Lets the watchdog detect whether your guarded app stopped running.",
+                subtitle = "Allows the watchdog to check if your selected app stopped running.",
                 granted = usageGranted,
                 buttonLabel = "Open",
                 onClick = onOpenUsage
@@ -795,7 +631,7 @@ private fun SetupTabContent(
         item {
             PermissionActionCard(
                 title = "Display Over Other Apps",
-                subtitle = "Required to relaunch an evicted app automatically from the background.",
+                subtitle = "Required for optional auto-relaunch from the background.",
                 granted = overlayGranted,
                 buttonLabel = "Open",
                 onClick = onOpenOverlay

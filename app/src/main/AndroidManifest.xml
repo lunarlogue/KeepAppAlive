@@ -33,7 +33,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Foreground service keeping CPU and Wi-Fi awake for guarded targets -->
+        <!-- Foreground service keeping CPU and Wi-Fi awake for the selected app -->
         <service
             android:name=".service.KeepAliveService"
             android:enabled="true"

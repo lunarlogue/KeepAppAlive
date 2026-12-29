@@ -111,7 +111,6 @@ class KeepAliveService : Service() {
                 ?: prefs.getString(KEY_TITLE, "")
                 ?: ""
         } else {
-            // Sticky restart after OS process eviction: restore last active guard
             if (!prefs.getBoolean(KEY_RUNNING, false)) {
                 stopSelf()
                 return START_NOT_STICKY
@@ -171,13 +170,12 @@ class KeepAliveService : Service() {
             return "$activeLabel active in recent foreground/background window"
         }
         if (!autoRelaunch) {
-            return "$activeLabel moved idle · Wake locks held (auto-relaunch off)"
+            return "$activeLabel idle · Wake locks held (auto-relaunch off)"
         }
-        val canOverlay = Settings.canDrawOverlays(this)
-        val now = System.currentTimeMillis()
-        if (!canOverlay) {
+        if (!Settings.canDrawOverlays(this)) {
             return "Grant Display Over Other Apps to allow auto-relaunch"
         }
+        val now = System.currentTimeMillis()
         if (now - lastRelaunchAtMs < MIN_RELAUNCH_COOLDOWN_MS) {
             return "Cooldown active before checking $activeLabel again"
         }
@@ -368,7 +366,7 @@ class KeepAliveService : Service() {
                     wifiLockMode = prefs.getString(KEY_WIFI_LOCK, "high_perf") ?: "high_perf",
                     autoRelaunch = prefs.getBoolean(KEY_AUTO_RELAUNCH, false),
                     watchdogIntervalMs = prefs.getLong(KEY_INTERVAL_MS, 15000L),
-                    lastStatus = "Tap switch to resume previous guard"
+                    lastStatus = "Tap toggle to resume previous guard"
                 )
             }
         }
